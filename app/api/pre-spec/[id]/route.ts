@@ -189,7 +189,7 @@ export async function GET(
           ok: false,
           diagnosis: "TABLE_MISSING",
           error:
-            "pre_spec_notices 테이블이 존재하지 않습니다. supabase/pre_spec_notices.sql 을 실행해 주세요. (/api/debug-prespec-db 로 현재 Supabase project 와 테이블 상태를 확인할 수 있습니다.)",
+            "pre_spec_notices 테이블이 존재하지 않습니다. supabase/pre_spec_notices.sql 을 실행해 주세요.",
           dbError: { code, message: msg, hint: error.hint ?? null },
         },
         { status: 500 },

@@ -47,43 +47,6 @@
 등록해야 한다. 로그/응답 어디에도 ServiceKey 원문은 출력되지 않으며, 진단용으로는 마스킹된
 형태(앞 4자 + `…` + 뒤 4자) 만 노출된다.
 
-### 사전규격 API 진단 — `/api/debug-prespec`
-
-수집이 0건이거나 인증 오류가 의심될 때 즉시 원인을 확인할 수 있는 진단 라우트.
-**로그인 / requireAdmin / CRON_SECRET 모두 적용하지 않는다** — 누구나 브라우저로 바로
-사전규격 API 의 원본 응답을 확인할 수 있도록 의도적으로 인증 게이트를 두지 않았다.
-보안 측면에서는 ServiceKey 원문 노출을 막기 위해 응답에서 마스킹된 형태만 반환한다.
-
-응답에 포함되는 항목:
-- `endpoint`, `baseUrl`, `url`(serviceKey 마스킹), `inqryBgnDt`/`inqryEndDt`
-- `serviceKey.{present, source, length, masked, looksEncoded}` — *원문 미포함*
-- `httpStatus`, `resultCode`, `resultMsg` — 인증/파라미터/엔드포인트 오류 구분
-- `totalCount`, `pageNo`, `numOfRows`, `itemsCount`
-- `itemsSample` — 응답 첫 3건 (사전규격등록번호 / 품명 / 배정예산 / 규격서 파일 필드 검증용)
-- `firstItemKeys` — 첫 item 의 30개 key 목록
-- `rawBodyFirst1000` — 원본 response body 첫 1000자 (XML 응답도 그대로 보임)
-- `diagnosis` — `OK` / `EMPTY_ITEMS` / `API_KEY_MISSING` / `API_RESPONSE_ERROR` / ...
-- `hint` — 0건이거나 에러일 때 다음 행동 안내 한 줄
-
-호출 예:
-
-```
-# 기본 (servc, 7일, numOfRows=20, pageNo=1)
-curl http://localhost:3000/api/debug-prespec
-
-# 물품 30일치 100건
-curl 'http://localhost:3000/api/debug-prespec?endpoint=getPublicPrcureThngInfoThngPPSSrch&days=30&numOfRows=100'
-
-# 운영
-curl https://csg2b.okestro.com/api/debug-prespec
-```
-
-선택 query 파라미터:
-- `endpoint` — 기본 `getPublicPrcureThngInfoServcPPSSrch`. 허용값은 4개 운영 endpoint 와 legacy.
-- `days` — 1..90, 기본 7
-- `inqryBgnDt`, `inqryEndDt` — 둘 다 12자리(`yyyymmddHHMM`) 면 `days` 대신 사용
-- `numOfRows` — 1..100, 기본 20
-
 ## Vercel 도메인 연결
 
 코드만으로는 도메인이 바뀌지 않는다. 운영 도메인을 `csg2b.okestro.com` 로 두려면:
