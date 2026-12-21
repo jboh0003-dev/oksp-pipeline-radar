@@ -20,7 +20,7 @@ import {
 
 export const runtime = "nodejs";
 
-const SEARCH_TEST_INQUIRY_DAYS = 30;
+const SEARCH_TEST_INQUIRY_DAYS = 6;
 
 const KEYWORD_SCAN_FIELDS = [
   "bidNtceNm",

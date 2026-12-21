@@ -2,7 +2,7 @@
  * 나라장터(공공데이터포털) Open API base URL 해석기.
  *
  * 공식 문서 기준 주소:
- *   입찰공고   http://apis.data.go.kr/1230000/ad/BidPublicInfoService
+ *   입찰공고   https://apis.data.go.kr/1230000/ad/BidPublicInfoService02
  *   사전규격   http://apis.data.go.kr/1230000/ao/HrcspSsstndrdInfoService
  *
  * 환경변수가 있으면 그 값을 그대로 우선하고, 없을 때만 공식 HTTP 주소를 사용한다.
@@ -10,7 +10,8 @@
  */
 
 /** 공식 입찰공고 base URL. */
-export const G2B_BID_BASE_URL = "http://apis.data.go.kr/1230000/ad/BidPublicInfoService";
+export const G2B_BID_BASE_URL =
+  "https://apis.data.go.kr/1230000/ad/BidPublicInfoService02";
 
 /** 공식 사전규격 base URL. */
 export const G2B_PRE_SPEC_BASE_URL =
@@ -32,6 +33,14 @@ export function normalizeG2bBaseUrl(raw: string | undefined | null, fallback: st
       fallbackHost: new URL(fallback).host,
     });
     return fallback;
+  }
+
+  // 기존 환경변수가 종료 예정인 입찰공고 주소를 가리켜도 새 주소로 이전한다.
+  if (
+    parsed.hostname === "apis.data.go.kr" &&
+    parsed.pathname.replace(/\/$/, "") === "/1230000/ad/BidPublicInfoService"
+  ) {
+    return G2B_BID_BASE_URL;
   }
 
   return parsed.toString().replace(/\/$/, "");

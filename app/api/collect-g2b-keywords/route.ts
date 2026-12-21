@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { dedupeCollectionMessages } from "@/lib/collectionErrors";
 import { resolveBidBaseUrl } from "@/lib/g2b/baseUrl";
-import { fetchG2bApi } from "@/lib/g2b/client";
+import { buildG2bUrl, fetchG2bApi } from "@/lib/g2b/client";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
@@ -16,7 +16,9 @@ type G2BItem = Record<string, unknown>;
 //
 // cron(/api/cron/collect-g2b)은 자체 DEFAULTS.lookbackDays(=30) 로 호출한다.
 const DEFAULT_LOOKBACK_DAYS = 30;
-const WINDOW_SIZE_DAYS = 30;
+// 공공데이터포털 입찰공고 조회기간은 최대 7일이다. 시작일과 종료일을 모두 포함하므로
+// 한 요청의 offset 차이는 6일을 넘기지 않는다.
+const WINDOW_SIZE_DAYS = 6;
 const DEFAULT_MAX_PAGES_PER_WINDOW = 80;
 const DEFAULT_TARGET_COUNT = 50;
 
@@ -39,10 +41,10 @@ const SOURCE_TYPE_VALUE = "g2b_active_core";
  *       물품·공사 비중을 조절할 수 있게 옵션을 노출하는 것을 검토한다.
  */
 const ENDPOINTS = [
-  "getBidPblancListInfoServc",
-  "getBidPblancListInfoThng",
-  "getBidPblancListInfoCnstwk",
-  "getBidPblancListInfoFrgcpt",
+  "getBidPblancListInfoServc02",
+  "getBidPblancListInfoThng02",
+  "getBidPblancListInfoCnstwk02",
+  "getBidPblancListInfoFrgcpt02",
 ] as const;
 
 /**
@@ -374,16 +376,15 @@ function buildG2BUrl(
   pageNo: number,
   dateRange: DateRange,
 ) {
-  const params = new URLSearchParams({
-    pageNo: String(pageNo),
-    numOfRows: String(NUM_OF_ROWS),
+  return buildG2bUrl(baseUrl, endpoint, {
+    serviceKey,
+    pageNo,
+    numOfRows: NUM_OF_ROWS,
     inqryDiv: INQUIRY_DIV,
     inqryBgnDt: dateRange.from,
     inqryEndDt: dateRange.to,
     type: "json",
   });
-  const cleanBase = baseUrl.replace(/\/$/, "");
-  return `${cleanBase}/${endpoint}?serviceKey=${serviceKey}&${params.toString()}`;
 }
 
 function asArray(value: unknown): G2BItem[] {

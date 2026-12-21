@@ -50,13 +50,13 @@ function getKstDateParts(date: Date) {
   };
 }
 
-/** 오늘 기준 30일 전 00:00 ~ 오늘 23:59 (KST, YYYYMMDDHHMM) */
+/** 오늘 기준 6일 전 00:00 ~ 오늘 23:59 (KST, YYYYMMDDHHMM, 포함 7일) */
 function getInquiryDateRange() {
   const now = new Date();
   const endParts = getKstDateParts(now);
   const inqryEndDt = `${endParts.year}${endParts.month}${endParts.day}2359`;
 
-  const beginDate = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+  const beginDate = new Date(now.getTime() - 6 * 24 * 60 * 60 * 1000);
   const beginParts = getKstDateParts(beginDate);
   const inqryBgnDt = `${beginParts.year}${beginParts.month}${beginParts.day}0000`;
 
@@ -70,7 +70,7 @@ function buildG2bRequestUrls(
   inqryEndDt: string,
 ) {
   const normalizedBase = baseUrl.replace(/\/$/, "");
-  const endpoint = `${normalizedBase}/getBidPblancListInfoServc`;
+  const endpoint = `${normalizedBase}/getBidPblancListInfoServc02`;
 
   const commonParams = {
     pageNo: "1",

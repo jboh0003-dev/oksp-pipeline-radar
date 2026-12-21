@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { adminFailResponse, requireAdmin } from "@/lib/apiAuth";
 import { resolveBidBaseUrl } from "@/lib/g2b/baseUrl";
+import { buildG2bUrl } from "@/lib/g2b/client";
+import { getG2bInquiryDateRangesForDays } from "@/lib/g2b/dateRange";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
@@ -13,8 +15,8 @@ const NUM_OF_ROWS = 100;
 const SAFETY_MAX_PAGES = 5;
 
 const ENDPOINTS = [
-  "getBidPblancListInfoServc",
-  "getBidPblancListInfoThng",
+  "getBidPblancListInfoServc02",
+  "getBidPblancListInfoThng02",
 ] as const;
 
 const PRODUCT_KEYWORDS = {
@@ -156,27 +158,11 @@ function getEnv() {
   return { supabaseUrl, serviceRoleKey, g2bServiceKey, g2bBaseUrl, missing };
 }
 
-function pad2(n: number) {
-  return String(n).padStart(2, "0");
-}
-
-function formatG2BDate(date: Date, endOfDay = false) {
-  const yyyy = date.getFullYear();
-  const mm = pad2(date.getMonth() + 1);
-  const dd = pad2(date.getDate());
-  const hh = endOfDay ? "23" : "00";
-  const min = endOfDay ? "59" : "00";
-  return `${yyyy}${mm}${dd}${hh}${min}`;
-}
-
-function getDateRange(days: number) {
-  const now = new Date();
-  const start = new Date(now);
-  start.setDate(start.getDate() - days);
-  return {
-    from: formatG2BDate(start, false),
-    to: formatG2BDate(now, true),
-  };
+function getDateRanges(days: number) {
+  return getG2bInquiryDateRangesForDays(days).map((range) => ({
+    from: range.inqryBgnDt,
+    to: range.inqryEndDt,
+  }));
 }
 
 function maskUrl(url: string) {
@@ -190,17 +176,15 @@ function buildG2BUrl(
   pageNo: number,
   dateRange: { from: string; to: string }
 ) {
-  const params = new URLSearchParams({
-    pageNo: String(pageNo),
-    numOfRows: String(NUM_OF_ROWS),
+  return buildG2bUrl(baseUrl, endpoint, {
+    serviceKey,
+    pageNo,
+    numOfRows: NUM_OF_ROWS,
     inqryDiv: "1",
     inqryBgnDt: dateRange.from,
     inqryEndDt: dateRange.to,
     type: "json",
   });
-
-  const cleanBase = baseUrl.replace(/\/$/, "");
-  return `${cleanBase}/${endpoint}?serviceKey=${serviceKey}&${params.toString()}`;
 }
 
 function asArray(value: unknown): G2BItem[] {
@@ -662,23 +646,29 @@ async function handleSync() {
     );
   }
 
-  const dateRange = getDateRange(INQUIRY_DAYS);
+  const dateRanges = getDateRanges(INQUIRY_DAYS);
+  const dateRange = {
+    from: dateRanges[dateRanges.length - 1]?.from ?? "",
+    to: dateRanges[0]?.to ?? "",
+  };
   const endpointDebugs: Array<Record<string, unknown>> = [];
   const endpointStats: EndpointStat[] = [];
   const errors: string[] = [];
   const allItems: G2BItem[] = [];
 
-  for (const endpoint of ENDPOINTS) {
-    const { items, stat } = await fetchAllPagesForEndpoint(
-      g2bBaseUrl!,
-      g2bServiceKey!,
-      endpoint,
-      dateRange,
-      endpointDebugs,
-      errors,
-    );
-    allItems.push(...items);
-    endpointStats.push(stat);
+  for (const range of dateRanges) {
+    for (const endpoint of ENDPOINTS) {
+      const { items, stat } = await fetchAllPagesForEndpoint(
+        g2bBaseUrl!,
+        g2bServiceKey!,
+        endpoint,
+        range,
+        endpointDebugs,
+        errors,
+      );
+      allItems.push(...items);
+      endpointStats.push(stat);
+    }
   }
   const fetchedCount = allItems.length;
 

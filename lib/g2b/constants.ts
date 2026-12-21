@@ -1,6 +1,6 @@
 export const G2B_ENDPOINTS = {
-  servc: "getBidPblancListInfoServc",
-  thng: "getBidPblancListInfoThng",
+  servc: "getBidPblancListInfoServc02",
+  thng: "getBidPblancListInfoThng02",
 } as const;
 
 /** 키워드(bidNtceNm) 기반 수집 — 복구 전까지 비활성 */
