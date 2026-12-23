@@ -88,6 +88,36 @@ function compareVersions(a: DeliveryItem, b: DeliveryItem): number {
   const va = Number(a.delivery_change_order ?? 0), vb = Number(b.delivery_change_order ?? 0);
   return va - vb || a.receipt_date.localeCompare(b.receipt_date);
 }
+/**
+ * 월별 수집 커버리지를 기록한다. 기존에는 초기 적재 때만 채워져 2026-10 이후가
+ * 비어 있었고, cron 수집이 커버리지를 갱신하지 않아 공백처럼 보였다.
+ * 기록 실패(예: 연도 check 제약)는 수집 자체를 실패로 만들지 않는다.
+ */
+async function writeDeliveryCoverage(input: {
+  year: number; month: number; keyword: string;
+  status: "ok" | "error"; fetched: number; matched: number; persisted: number; details?: string;
+}): Promise<boolean> {
+  const db = getSupabaseAdmin();
+  if (!db) return false;
+  const { error } = await db.from("virtualization_delivery_collection_coverage").upsert({
+    year: input.year,
+    month: input.month,
+    keyword: input.keyword,
+    source_type: "g2b_shopping_delivery",
+    status: input.status,
+    fetched_count: input.fetched,
+    matched_count: input.matched,
+    persisted_count: input.persisted,
+    checked_at: new Date().toISOString(),
+    details: input.details ?? null,
+  } as never, { onConflict: "year,month,keyword" });
+  if (error) {
+    console.error("[virtualization-deliveries] coverage write failed", error.message);
+    return false;
+  }
+  return true;
+}
+
 export async function collectVirtualizationDeliveryMonth(year: number, month: number, keyword: string, persist = false, previewLimit = 30) {
   const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Seoul", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
   if (!Number.isInteger(year) || year < 2024 || year > Number(today.slice(0,4)) || !Number.isInteger(month) || month < 1 || month > 12)
@@ -113,7 +143,11 @@ export async function collectVirtualizationDeliveryMonth(year: number, month: nu
     });
     const result = await fetchG2bApi(url, { timeoutMs: 15000, retries: 2, label: `virtualization-delivery-${year}-${month}-${keyword}-${page}` });
     requests += result.debug.attempts;
-    if (!result.ok) throw new Error(`납품요구 API 실패 (${year}-${month}, ${keyword}, p${page}): ${result.error}`);
+    if (!result.ok) {
+      const message = `납품요구 API 실패 (${year}-${month}, ${keyword}, p${page}): ${result.error}`;
+      if (persist) await writeDeliveryCoverage({ year, month, keyword, status: "error", fetched, matched: collected.length, persisted: 0, details: message });
+      throw new Error(message);
+    }
     const parsed = extractItems(result.data);
     reportedTotal = parsed.total;
     fetched += parsed.items.length;
@@ -122,7 +156,11 @@ export async function collectVirtualizationDeliveryMonth(year: number, month: nu
       if (row) collected.push(row);
     }
     if (page * pageSize >= reportedTotal || !parsed.items.length) break;
-    if (page === limitPages) throw new Error("50페이지 안전 제한에 도달했습니다. 조건을 분할해 다시 수집하세요.");
+    if (page === limitPages) {
+      const message = "50페이지 안전 제한에 도달했습니다. 조건을 분할해 다시 수집하세요.";
+      if (persist) await writeDeliveryCoverage({ year, month, keyword, status: "error", fetched, matched: collected.length, persisted: 0, details: message });
+      throw new Error(message);
+    }
   }
   const latest = new Map<string, DeliveryItem>();
   for (const row of collected) {
@@ -130,6 +168,7 @@ export async function collectVirtualizationDeliveryMonth(year: number, month: nu
     if (!previous || compareVersions(row, previous) > 0) latest.set(row.external_key, row);
   }
   const rows = [...latest.values()].sort((a, b) => a.receipt_date.localeCompare(b.receipt_date));
+  let persistedCount = 0;
   if (persist && rows.length) {
     const db = getSupabaseAdmin();
     if (!db) throw new Error("Supabase admin database is unavailable");
@@ -140,16 +179,20 @@ export async function collectVirtualizationDeliveryMonth(year: number, month: nu
       const existing = await db.from("virtualization_delivery_items")
         .select("external_key,delivery_change_order,receipt_date").in("external_key", keys);
       if (existing.error) throw new Error(existing.error.message);
-      const prior = new Map((existing.data ?? []).map((e: any) => [e.external_key, e]));
+      const prior = new Map(((existing.data ?? []) as Array<{ external_key: string; delivery_change_order: string | null; receipt_date: string }>).map((e) => [e.external_key, e]));
       const writable = chunk.filter(row => {
-        const item = prior.get(row.external_key) as { delivery_change_order: string | null; receipt_date: string } | undefined;
+        const item = prior.get(row.external_key);
         return !item || compareVersions(row, { ...row, delivery_change_order: item.delivery_change_order, receipt_date: item.receipt_date }) >= 0;
       });
       if (writable.length) {
         const result = await db.from("virtualization_delivery_items").upsert(writable as never, { onConflict: "external_key" });
         if (result.error) throw new Error(result.error.message);
+        persistedCount += writable.length;
       }
     }
   }
-  return { ok: true, year, month, keyword, requests, fetched, reportedTotal, matched: rows.length, saved: persist ? rows.length : 0, rows: persist ? [] : rows.slice(0, Math.max(0, Math.min(previewLimit, 1500))) };
+  const coverageWritten = persist
+    ? await writeDeliveryCoverage({ year, month, keyword, status: "ok", fetched, matched: rows.length, persisted: persistedCount })
+    : false;
+  return { ok: true, year, month, keyword, requests, fetched, reportedTotal, matched: rows.length, saved: persist ? persistedCount : 0, coverageWritten, rows: persist ? [] : rows.slice(0, Math.max(0, Math.min(previewLimit, 1500))) };
 }

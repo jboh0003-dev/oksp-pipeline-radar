@@ -1,5 +1,3 @@
-import type { Notice } from "@/data/sampleNotices";
-
 /** @deprecated 화면에서는 lib/noticeGrades 사용 */
 export type FitLevel = "높음" | "검토" | "낮음";
 

@@ -23,7 +23,6 @@ export type BudgetInfo = {
 };
 
 const MISSING_LABEL = "예산 미공개";
-const ZERO_LABEL = "금액 정보 없음";
 
 /**
  * "12억 4,000만원" 같은 한글 표기 + 콤마 + "원" 표기를 모두 흡수하는 파서.

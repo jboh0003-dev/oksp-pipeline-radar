@@ -95,6 +95,23 @@ export function buildPreSpecExternalId(item: PreSpecAnnouncement): string {
   return `pre-spec:${key}`;
 }
 
+/**
+ * raw_data에서 빈 값(null/빈 문자열) 필드를 제거한다.
+ * 사전규격 raw는 건당 약 1KB, 75,616건 기준 약 70MB이며 specDocFileUrl2~5처럼
+ * 대부분 비어 있는 필드가 용량을 차지한다. normalize는 빈 값과 누락을 동일하게
+ * 처리하므로(pickFirst) 신규 수집분부터 안전하게 줄일 수 있다. 기존 데이터는 건드리지 않는다.
+ */
+function slimRawData(raw: Record<string, unknown> | undefined): Record<string, unknown> | null {
+  if (!raw) return null;
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (value == null) continue;
+    if (typeof value === "string" && value.trim() === "") continue;
+    out[key] = value;
+  }
+  return out;
+}
+
 function toRow(item: PreSpecAnnouncement): PreSpecRow {
   const externalId = buildPreSpecExternalId(item);
   const attachment = item.attachmentUrl ?? item.specFileUrl ?? null;
@@ -122,7 +139,7 @@ function toRow(item: PreSpecAnnouncement): PreSpecRow {
     spec_file_url: attachment,
     source_api: item.sourceApi ?? null,
     source_endpoint: item.sourceEndpoint ?? null,
-    raw_data: (item.raw as Record<string, unknown> | undefined) ?? null,
+    raw_data: slimRawData(item.raw as Record<string, unknown> | undefined),
   };
 }
 
@@ -200,17 +217,24 @@ export async function upsertPreSpecNotices(
   //    PostgREST .in() 은 GET URL 의 query 로 직렬화되므로 ids 가 수백 개를 넘으면
   //    URL 길이 한계(undici 기본 ~16KB) 를 넘어 `TypeError: fetch failed` 발생.
   //    → 200건 단위 chunk 로 잘라서 SELECT.
-  const ids = uniqueRows.map((r) => r.external_id);
+  // 레거시 row는 external_id에 "pre-spec:" 접두사가 없다(2026-06 적재 1,000건).
+  // 접두사형만 조회하면 재수집 시 같은 등록번호가 중복 row로 새로 생기므로
+  // 접두사 없는 형태도 함께 조회해, 레거시만 있으면 그 row를 그대로 갱신한다.
+  const bareIdOf = (externalId: string) =>
+    externalId.startsWith("pre-spec:") ? externalId.slice("pre-spec:".length) : externalId;
+  const ids = Array.from(
+    new Set(uniqueRows.flatMap((r) => [r.external_id, bareIdOf(r.external_id)])),
+  );
   const SELECT_CHUNK = 200;
   const existingMap = new Map<
     string,
-    { detail_url: string | null; original_url: string | null }
+    { id: string; detail_url: string | null; original_url: string | null }
   >();
   for (let i = 0; i < ids.length; i += SELECT_CHUNK) {
     const idsChunk = ids.slice(i, i + SELECT_CHUNK);
     const { data: existing, error: selectErr } = await supabase
       .from("pre_spec_notices")
-      .select("external_id, detail_url, original_url")
+      .select("id, external_id, detail_url, original_url")
       .in("external_id", idsChunk);
 
     if (selectErr) {
@@ -233,11 +257,13 @@ export async function upsertPreSpecNotices(
       continue;
     }
     for (const row of (existing ?? []) as Array<{
+      id: string;
       external_id: string;
       detail_url: string | null;
       original_url: string | null;
     }>) {
       existingMap.set(row.external_id, {
+        id: row.id,
         detail_url: row.detail_url,
         original_url: row.original_url,
       });
@@ -247,11 +273,12 @@ export async function upsertPreSpecNotices(
   // 2) 신규 / 기존 분리 후 한 번씩 bulk 처리.
   const toInsert: PreSpecRow[] = [];
   const toUpdate: Array<PreSpecRow & { patched: boolean }> = [];
+  // 접두사 없는 레거시 row만 있는 경우: 새 row를 만들지 않고 그 row의
+  // external_id를 접두사형으로 바꿔 갱신한다(삭제 없음, 중복 생성 방지).
+  const toAdopt: Array<{ id: string; row: PreSpecRow & { patched: boolean } }> = [];
   for (const row of uniqueRows) {
     const found = existingMap.get(row.external_id);
-    if (!found) {
-      toInsert.push(row);
-    } else {
+    if (found) {
       const merged = mergeUrlPolicy(found, row);
       toUpdate.push({
         ...row,
@@ -259,6 +286,38 @@ export async function upsertPreSpecNotices(
         original_url: merged.original_url,
         patched: merged.patched,
       });
+      continue;
+    }
+    const bare = bareIdOf(row.external_id);
+    const legacy = bare !== row.external_id ? existingMap.get(bare) : undefined;
+    if (legacy) {
+      const merged = mergeUrlPolicy(legacy, row);
+      toAdopt.push({
+        id: legacy.id,
+        row: {
+          ...row,
+          detail_url: merged.detail_url,
+          original_url: merged.original_url,
+          patched: merged.patched,
+        },
+      });
+    } else {
+      toInsert.push(row);
+    }
+  }
+
+  for (const { id, row } of toAdopt) {
+    const { patched, ...payload } = row;
+    const { error: adoptErr } = await supabase
+      .from("pre_spec_notices")
+      .update(payload as never)
+      .eq("id", id);
+    if (adoptErr) {
+      summary.errors.push(`pre_spec_notices 레거시 row 갱신 실패: ${adoptErr.message}`);
+      summary.skipped += 1;
+    } else {
+      summary.updated += 1;
+      if (patched) summary.urlPatched += 1;
     }
   }
 
@@ -288,7 +347,7 @@ export async function upsertPreSpecNotices(
     const UPDATE_CHUNK = 200;
     for (let i = 0; i < toUpdate.length; i += UPDATE_CHUNK) {
       const chunk = toUpdate.slice(i, i + UPDATE_CHUNK);
-      const payload = chunk.map(({ patched: _patched, ...row }) => row);
+      const payload = chunk.map(({ patched, ...row }) => { void patched; return row; });
       const { error: updateErr } = await supabase
         .from("pre_spec_notices")
         .upsert(payload as never, { onConflict: "external_id" });

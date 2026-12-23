@@ -13,17 +13,36 @@
 
 `.env.local` 또는 Vercel Project Settings → Environment Variables 에 등록.
 
-| 키 | 설명 | 예시 |
-| --- | --- | --- |
-| `NEXT_PUBLIC_SUPABASE_URL` | Supabase Project URL | `https://xxxxx.supabase.co` |
-| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Supabase anon public key | `eyJhbGciOi...` |
-| `SUPABASE_SERVICE_ROLE_KEY` | (서버 전용) service role key | `eyJhbGciOi...` |
-| `G2B_SERVICE_KEY` | 입찰공고 (BidPublicInfoService) 인증키 — Decoding 인증키 권장 | `xxx==` |
-| `NARA_PRESPEC_API_KEY` *(권장)* | 사전규격공고 (HrcspSsstndrdInfoService) 전용 인증키 — Decoding 인증키 권장 | `yyy==` |
-| `NARA_API_KEY` *(대체)* | 한 키로 입찰/사전규격 모두 신청한 경우 사용 — Decoding 인증키 | `yyy==` |
-| `G2B_PRESPEC_SERVICE_KEY` *(legacy)* | 기존 배포 호환용. 신규 배포는 `NARA_PRESPEC_API_KEY` 권장 | `yyy==` |
-| `CRON_SECRET` | Vercel Cron 호출 보호용 secret (`/api/cron/*` 라우트 인증) | 임의 랜덤 문자열 |
-| `NEXT_PUBLIC_APP_URL` | 표시·canonical URL | `https://csg2b.okestro.com` |
+| 키 | 설명 |
+| --- | --- |
+| `NEXT_PUBLIC_SUPABASE_URL` | Supabase Project URL |
+| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Supabase anon public key |
+| `SUPABASE_SERVICE_ROLE_KEY` | (서버 전용) service role key |
+| `SUPABASE_URL` | (선택·legacy) 디버그 표시용 fallback. 수집에는 쓰지 않음 |
+| `G2B_SERVICE_KEY` | 입찰공고·낙찰·납품요구 인증키 — Decoding 인증키 권장 |
+| `G2B_API_BASE_URL` | (선택) 입찰공고 API base URL override. 없으면 공식 주소 사용 |
+| `G2B_PRESPEC_BASE_URL` | (선택) 사전규격 API base URL override. 없으면 공식 주소 사용 |
+| `NARA_PRESPEC_API_KEY` *(권장)* | 사전규격공고 전용 인증키 — Decoding 인증키 권장 |
+| `NARA_API_KEY` *(대체)* | 한 키로 입찰/사전규격 모두 신청한 경우 사용 |
+| `G2B_PRESPEC_SERVICE_KEY` *(legacy)* | 기존 배포 호환용 |
+| `CRON_SECRET` | Vercel Cron 호출 보호용 secret (`/api/cron/*` 라우트 인증) |
+| `NEXT_PUBLIC_APP_URL` | 표시·canonical URL |
+
+값은 Vercel Environment Variables에만 두고 코드·문서·로그에 적지 않는다.
+
+### 조회기간 7일 상한과 backfill
+
+2026-11-10부터 공공데이터포털 입찰공고·낙찰정보 조회기간 상한이 1개월에서
+7일(시작일·종료일 포함)로 단축됐다. 상한을 넘는 구간을 보내면 오류가 아니라
+0건으로 돌아오므로, 모든 수집은 포함 7일 이하 구간으로 나눠 호출한다.
+
+- 입찰 누락 구간 재수집: admin으로 `POST /api/admin/bid-backfill`
+  - `{ "from": "2026-11-10", "to": "2026-12-20", "dryRun": true }` → 구간 목록·예상 호출 수
+  - 실행은 구간 하나(최대 7일)씩 반복 호출. upsert 키가 `external_id`라 재실행해도 중복 없음.
+  - 마감 지난 공고는 저장하지 않으므로, 저장되는 것은 아직 마감 전인 공고뿐이다.
+- 경쟁사 낙찰 cron은 최근 3개월을 7일 구간으로 나눠 수집한다.
+- 납품요구(쇼핑몰)는 월 단위 조회가 동작해 월 단위를 유지하고, 수집 때마다
+  `virtualization_delivery_collection_coverage`에 커버리지를 기록한다.
 
 ### 사전규격 ServiceKey 분리 안내
 

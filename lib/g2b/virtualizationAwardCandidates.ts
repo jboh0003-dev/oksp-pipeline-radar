@@ -99,16 +99,16 @@ function normalize(input: Raw, keyword: string, category: string): Virtualizatio
     updated_at: new Date().toISOString(),
   };
 }
-type Task = { keyword: string; category: string; operation: string };
+type Task = { keyword: string; category: string; operation: string; start: string; end: string };
 type TaskResult = { rows: VirtualizationBidCandidate[]; fetched: number; requestCount: number; excluded: number; error?: string };
-async function fetchTask(task: Task, start: string, end: string, key: string): Promise<TaskResult> {
+async function fetchTask(task: Task, key: string): Promise<TaskResult> {
   const pageSize = 500, maxPages = 20;
   const collected: VirtualizationBidCandidate[] = [];
   let fetched = 0, requestCount = 0, excluded = 0;
   for (let page = 1; page <= maxPages; page++) {
     const url = buildG2bUrl(BASE, task.operation, {
       serviceKey: key, pageNo: page, numOfRows: pageSize, type: "json",
-      inqryDiv: 2, inqryBgnDt: start, inqryEndDt: end, bidNtceNm: task.keyword,
+      inqryDiv: 2, inqryBgnDt: task.start, inqryEndDt: task.end, bidNtceNm: task.keyword,
     });
     const result = await fetchG2bApi(url, {
       timeoutMs: 20000, retries: 2, label: `virtualization-candidate-${task.category}-${task.keyword}-${page}`,
@@ -141,11 +141,24 @@ export async function collectVirtualizationAwardCandidatesMonth(year: number, mo
   const first = `${year}-${mm}-01`, lastDay = new Date(Date.UTC(year,month,0)).getUTCDate();
   const last = [`${year}-${mm}-${String(lastDay).padStart(2,"0")}`,kstTodayYmd()].sort()[0];
   if (first > last) throw new Error("Future range");
-  const start = first.replaceAll("-", "") + "0000", end = last.replaceAll("-", "") + "2359";
   if (!(group in VIRTUALIZATION_BID_KEYWORD_GROUPS)) throw new Error("Unsupported vendor keyword group");
   const keywords:readonly string[] = VIRTUALIZATION_BID_KEYWORD_GROUPS[group];
-  const tasks: Task[] = keywords.flatMap(keyword =>
-    KINDS.map(kind => ({ keyword, category: kind.category, operation: kind.operation })));
+  // 2026-11-10부터 낙찰정보서비스 조회기간 상한이 7일이다. 월 전체를 한 번에
+  // 조회하면 0건으로 돌아오므로 포함 7일 이하 구간으로 나눠 호출한다.
+  const windows: Array<{ start: string; end: string }> = [];
+  for (let day = 1; ; day += 7) {
+    const windowFirst = `${year}-${mm}-${String(day).padStart(2, "0")}`;
+    if (windowFirst > last) break;
+    const windowLastDay = Math.min(day + 6, lastDay);
+    const windowLast = [`${year}-${mm}-${String(windowLastDay).padStart(2, "0")}`, last].sort()[0];
+    windows.push({
+      start: windowFirst.replaceAll("-", "") + "0000",
+      end: windowLast.replaceAll("-", "") + "2359",
+    });
+    if (windowLast >= last) break;
+  }
+  const tasks: Task[] = windows.flatMap(window => keywords.flatMap(keyword =>
+    KINDS.map(kind => ({ keyword, category: kind.category, operation: kind.operation, ...window }))));
   // Public-data API occasionally times out when several requests overlap.
   // Use bounded concurrency and retry only failed keyword/category tasks.
   let cursor = 0;
@@ -153,7 +166,7 @@ export async function collectVirtualizationAwardCandidatesMonth(year: number, mo
   await Promise.all(Array.from({length: 3}, async () => {
     while (cursor < tasks.length) {
       const idx = cursor++;
-      results[idx] = await fetchTask(tasks[idx], start, end, key);
+      results[idx] = await fetchTask(tasks[idx], key);
     }
   }));
   const failedIndexes = results.flatMap((result, i) => result.error ? [i] : []);
@@ -163,7 +176,7 @@ export async function collectVirtualizationAwardCandidatesMonth(year: number, mo
     await Promise.all(Array.from({length:2}, async () => {
       while (next < failedIndexes.length) {
         const idx = failedIndexes[next++];
-        results[idx] = await fetchTask(tasks[idx], start, end, key);
+        results[idx] = await fetchTask(tasks[idx], key);
       }
     }));
   }

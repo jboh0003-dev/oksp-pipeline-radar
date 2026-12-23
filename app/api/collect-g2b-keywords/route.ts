@@ -243,6 +243,8 @@ type CollectParams = {
   pageEnd: number | null;
   /** pageEnd가 명시적으로 들어왔는지 (explicit range 모드 여부) */
   useExplicitPageRange: boolean;
+  /** 절대 날짜 구간(backfill). 있으면 lookbackDays 대신 이 구간만 수집한다. */
+  dateWindows?: DateRange[];
 };
 
 function parsePositiveInt(raw: string | null, fallback: number): number {
@@ -810,7 +812,9 @@ async function executeCollect(
 ): Promise<{ status: number; body: CollectResponse }> {
   const { targetCount, lookbackDays, maxPagesPerWindow, pageStart, pageEnd, useExplicitPageRange } =
     params;
-  const windows = buildDateWindows(lookbackDays, WINDOW_SIZE_DAYS);
+  const windows = params.dateWindows?.length
+    ? params.dateWindows
+    : buildDateWindows(lookbackDays, WINDOW_SIZE_DAYS);
 
   const { supabaseUrl, serviceRoleKey, g2bServiceKey, g2bBaseUrl, missing } = getEnv();
 
@@ -1025,6 +1029,8 @@ export type RunCollectInput = Partial<{
   maxPagesPerWindow: number;
   pageStart: number;
   pageEnd: number | null;
+  /** 포함 7일 이하로 나눈 절대 날짜 구간. buildG2bDateWindowsBetween 결과 사용. */
+  dateWindows: DateRange[];
 }>;
 
 export async function runCollect(
@@ -1038,6 +1044,7 @@ export async function runCollect(
     pageStart: input.pageStart ?? 1,
     pageEnd,
     useExplicitPageRange: pageEnd != null,
+    dateWindows: input.dateWindows,
   };
   return executeCollect(params);
 }

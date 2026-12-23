@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { runCollect, type CollectResponse } from "@/app/api/collect-g2b-keywords/route";
 import { adminFailResponse, requireAdmin } from "@/lib/apiAuth";
-import { jsonFail, withApiRoute } from "@/lib/apiResponse";
+import { withApiRoute } from "@/lib/apiResponse";
 import { getMissingSyncEnvVars, getSupabaseAdmin } from "@/lib/supabaseAdmin";
 
 export const dynamic = "force-dynamic";

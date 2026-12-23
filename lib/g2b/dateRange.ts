@@ -62,3 +62,61 @@ export function getG2bInquiryDateRangesForDays(lookbackDays: number) {
   }
   return ranges;
 }
+
+export type G2bDateWindow = {
+  /** YYYY-MM-DD */
+  fromDate: string;
+  /** YYYY-MM-DD */
+  toDate: string;
+  /** YYYYMMDD0000 */
+  from: string;
+  /** YYYYMMDD2359 */
+  to: string;
+  label: { from: string; to: string };
+};
+
+function parseYmdStrict(value: string): Date {
+  const m = value.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) throw new Error(`날짜 형식 오류(YYYY-MM-DD 필요): ${value}`);
+  const date = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  if (
+    date.getUTCFullYear() !== Number(m[1]) ||
+    date.getUTCMonth() !== Number(m[2]) - 1 ||
+    date.getUTCDate() !== Number(m[3])
+  ) {
+    throw new Error(`유효하지 않은 날짜: ${value}`);
+  }
+  return date;
+}
+
+function formatYmdUtc(date: Date): string {
+  return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}-${String(date.getUTCDate()).padStart(2, "0")}`;
+}
+
+/**
+ * 절대 날짜 구간을 공공데이터포털 조회 상한(시작일·종료일 포함 7일) 이하로 나눈다.
+ * 입찰 누락 구간 backfill처럼 과거 특정 구간만 다시 수집할 때 쓴다.
+ */
+export function buildG2bDateWindowsBetween(fromDate: string, toDate: string): G2bDateWindow[] {
+  const start = parseYmdStrict(fromDate);
+  const end = parseYmdStrict(toDate);
+  if (start.getTime() > end.getTime()) throw new Error("fromDate가 toDate보다 늦습니다.");
+  const windows: G2bDateWindow[] = [];
+  let cursor = start;
+  while (cursor.getTime() <= end.getTime()) {
+    const windowEnd = new Date(
+      Math.min(cursor.getTime() + G2B_MAX_INQUIRY_OFFSET_DAYS * 24 * 60 * 60 * 1000, end.getTime()),
+    );
+    const from = `${formatYmdUtc(cursor).replaceAll("-", "")}0000`;
+    const to = `${formatYmdUtc(windowEnd).replaceAll("-", "")}2359`;
+    windows.push({
+      fromDate: formatYmdUtc(cursor),
+      toDate: formatYmdUtc(windowEnd),
+      from,
+      to,
+      label: { from, to },
+    });
+    cursor = new Date(windowEnd.getTime() + 24 * 60 * 60 * 1000);
+  }
+  return windows;
+}

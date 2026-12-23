@@ -171,7 +171,13 @@ function ymdhm(value: string, endOfDay: boolean): string {
   return `${y}${String(m).padStart(2, "0")}${String(d).padStart(2, "0")}${endOfDay ? "2359" : "0000"}`;
 }
 
-export function buildMonthlyAwardWindows(startDate: string, endDate: string): MonthWindow[] {
+/**
+ * 낙찰정보서비스 조회 구간을 만든다.
+ * 2026-11-10부터 공공데이터포털 조회기간 상한이 1개월에서 7일로 단축됐다.
+ * 월 단위 구간을 그대로 보내면 오류가 아니라 0건으로 돌아와 수집이 멈춘 것처럼
+ * 보이므로, 시작일·종료일을 포함해 최대 7일 구간으로 나눈다.
+ */
+export function buildAwardWindows(startDate: string, endDate: string): MonthWindow[] {
   const startParts = parseYmd(startDate);
   const endParts = parseYmd(endDate);
   const start = new Date(Date.UTC(startParts.y, startParts.m - 1, startParts.d));
@@ -179,23 +185,23 @@ export function buildMonthlyAwardWindows(startDate: string, endDate: string): Mo
   if (start.getTime() > end.getTime()) throw new Error("startDate가 endDate보다 늦습니다.");
 
   const windows: MonthWindow[] = [];
-  let cursor = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth(), 1));
+  let cursor = start;
   while (cursor.getTime() <= end.getTime()) {
-    const monthStart = new Date(Date.UTC(cursor.getUTCFullYear(), cursor.getUTCMonth(), 1));
-    const monthEnd = new Date(Date.UTC(cursor.getUTCFullYear(), cursor.getUTCMonth() + 1, 0));
-    const actualStart = monthStart.getTime() < start.getTime() ? start : monthStart;
-    const actualEnd = monthEnd.getTime() > end.getTime() ? end : monthEnd;
-    const startYmd = formatDateUtc(actualStart);
-    const endYmd = formatDateUtc(actualEnd);
+    const windowEnd = new Date(Math.min(cursor.getTime() + 6 * 24 * 60 * 60 * 1000, end.getTime()));
+    const startYmd = formatDateUtc(cursor);
+    const endYmd = formatDateUtc(windowEnd);
     windows.push({
       start: ymdhm(startYmd, false),
       end: ymdhm(endYmd, true),
-      label: `${cursor.getUTCFullYear()}-${String(cursor.getUTCMonth() + 1).padStart(2, "0")}`,
+      label: `${startYmd}~${endYmd}`,
     });
-    cursor = new Date(Date.UTC(cursor.getUTCFullYear(), cursor.getUTCMonth() + 1, 1));
+    cursor = new Date(windowEnd.getTime() + 24 * 60 * 60 * 1000);
   }
   return windows;
 }
+
+/** @deprecated 월 단위가 아니라 7일 구간을 반환한다. buildAwardWindows 사용. */
+export const buildMonthlyAwardWindows = buildAwardWindows;
 
 function responseItems(parsed: unknown): { totalCount: number; items: RawItem[] } {
   if (!parsed || typeof parsed !== "object") return { totalCount: 0, items: [] };
@@ -449,7 +455,7 @@ export async function collectCompetitiveAwards(options: {
   const serviceKey = process.env.G2B_SERVICE_KEY?.trim();
   if (!serviceKey) throw new Error("G2B_SERVICE_KEY 환경변수가 없습니다.");
 
-  const windows = buildMonthlyAwardWindows(options.startDate, options.endDate);
+  const windows = buildAwardWindows(options.startDate, options.endDate);
   const tasks: FetchTask[] = [];
   const kinds = options.categories?.length ? AWARD_KINDS.filter(kind => options.categories?.includes(kind.category)) : AWARD_KINDS;
 
